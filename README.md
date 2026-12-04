@@ -10,7 +10,7 @@ Tested on **Minecraft for Windows 26.65**. Other builds will work if they use th
 ## Install (Requires reshade, add-on doesn't mean resource/behavior pack)
 
 1. [Download **BedrockHoldZoom.addon64**](https://github.com/spangblop/bedrock-hold-zoom/raw/refs/heads/main/dist/BedrockHoldZoom.addon64).
-2. In Minecraft, open ReShade (with "home" key by default). Click **Add-ons** and open the file path/folder shown next to **Add-on search path** in File Explorer And drop the downloaded file into it. (If file path is empty '.\\', use **Settings → Open base folder in explorer** and put file there)
+2. In Minecraft, open ReShade (with "home" key by default). Click **Add-ons** and open the file path/folder shown next to **Add-on search path** in File Explorer and drop the downloaded file into it. (If file path is empty '.\\', use **Settings → Open base folder in explorer** and put file there)
 3. Restart Minecraft, If done correctly "c" should zoom your camera like optifine in any world. (Including Servers)
 
 ## Need ReShade?
