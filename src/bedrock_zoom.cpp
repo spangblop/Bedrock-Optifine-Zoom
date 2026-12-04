@@ -64,6 +64,7 @@ struct FovRange {
     float maximum;
 };
 
+constexpr FovRange kRetailFovRange{30.0f, 110.0f};
 std::atomic<FovRange> nativeFovRange{FovRange{}};
 std::atomic<float> zoomFov{kDefaultZoomFov};
 std::atomic<int> zoomDurationMs{kDefaultZoomDurationMs};
@@ -118,16 +119,13 @@ void drawZoomSettings(effect_runtime *runtime) {
         }
     }
 
-    const auto range = nativeFovRange.load(std::memory_order_relaxed);
-    if (range.minimum < range.maximum) {
-        float target = std::clamp(zoomFov.load(std::memory_order_relaxed), range.minimum, range.maximum);
-        if (ImGui::SliderFloat("Zoom FOV", &target, range.minimum, range.maximum, "%.1f deg",
-                               ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat)) {
-            zoomFov.store(target, std::memory_order_relaxed);
-            reshade::set_config_value(runtime, kSettingsSection, "ZoomFov", target);
-        }
-    } else {
-        ImGui::TextDisabled("Enter a world and try the zoom key to load its FOV range.");
+    const auto liveRange = nativeFovRange.load(std::memory_order_relaxed);
+    const auto range = liveRange.minimum < liveRange.maximum ? liveRange : kRetailFovRange;
+    float target = std::clamp(zoomFov.load(std::memory_order_relaxed), range.minimum, range.maximum);
+    if (ImGui::SliderFloat("Zoom FOV", &target, range.minimum, range.maximum, "%.1f deg",
+                           ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat)) {
+        zoomFov.store(target, std::memory_order_relaxed);
+        reshade::set_config_value(runtime, kSettingsSection, "ZoomFov", target);
     }
 
     int duration = zoomDurationMs.load(std::memory_order_relaxed);
