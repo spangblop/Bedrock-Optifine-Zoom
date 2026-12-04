@@ -5,7 +5,7 @@ This is NOT AN ADDON/BEHAVIOR PACK
 
 Hold **C** to zoom in. Let go to zoom back out.
 
-Tested on **Minecraft for Windows 1.26.65.1**. Other builds can work if they use the same game code for zoom.
+Tested on **Minecraft for Windows 26.65**. Other builds will work if they use the same game code for zoom.
 
 ## Install (Requires reshade, add-on doesn't mean resource/behavior pack)
 
