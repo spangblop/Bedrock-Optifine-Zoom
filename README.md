@@ -1,4 +1,6 @@
 # Bedrock OptiFine Zoom
+
+An Optifine like zoom tool for Bedrock Edition
 This is NOT AN ADDON/BEHAVIOR PACK
 
 ![Hold C to zoom in, then release to zoom out](docs/zoom-demo.gif)
