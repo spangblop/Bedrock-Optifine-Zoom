@@ -15,7 +15,7 @@ Tested on **Minecraft for Windows 26.65**. Other builds will work if they use th
 
 ## Change the zoom
 
-Open **ReShade → Add-ons → Bedrock Hold Zoom**. Use the **Zoom FOV** slider or click the key button and press the key you want.
+Open ReShade and click the **Zoom Settings** tab. Use the **Zoom FOV** slider or click the key button and press the key you want.
 
 **Zoom duration** controls both directions. Set it to **0 ms** for an instant snap, keep **150 ms** for the original feel, or go higher for a slower zoom. Ctrl+click the slider to type a number.
 

@@ -52,6 +52,7 @@ constexpr uintptr_t kFloatOptionTableRva = 0x0f292a70;
 constexpr uintptr_t kWindowStateGlobalRva = 0x128c1f90;
 constexpr uint32_t kFovOptionId = 0x2f;
 constexpr char kSettingsSection[] = "BedrockHoldZoom";
+constexpr char kSettingsTab[] = "Zoom Settings";
 constexpr uint32_t kDefaultZoomKey = 'C';
 constexpr float kDefaultZoomFov = 30.0f;
 constexpr int kDefaultZoomDurationMs = 150;
@@ -622,9 +623,9 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
         reshade::register_event<reshade::addon_event::destroy_effect_runtime>(onDestroyRuntime);
         reshade::register_event<reshade::addon_event::reshade_present>(onPresent);
         reshade::register_event<reshade::addon_event::reshade_open_overlay>(onZoomOverlay);
-        reshade::register_overlay(nullptr, drawZoomSettings);
+        reshade::register_overlay(kSettingsTab, drawZoomSettings);
     } else if (reason == DLL_PROCESS_DETACH) {
-        reshade::unregister_overlay(nullptr, drawZoomSettings);
+        reshade::unregister_overlay(kSettingsTab, drawZoomSettings);
         reshade::unregister_addon(module);
     }
     return TRUE;
