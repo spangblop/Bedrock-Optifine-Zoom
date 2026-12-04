@@ -17,7 +17,7 @@ Tested on **Minecraft for Windows 26.65**. Other builds will work if they use th
 
 Grab [**ReShade 6.8.0 with full add-on support**](https://reshade.me/#download). Needs to be with full add-on support, normal reshade won't work. Run it with Minecraft closed, pick **Minecraft for Windows**, and choose **DirectX 10/11/12**. If Minecraft doesn't show up, use **Browse** to pick `Minecraft.Windows.exe` from the game's **Content** folder.
 
-Want to remove zoom? Close Minecraft and take `BedrockHoldZoom.addon64` out of the add-on folder.
+Close Minecraft and take `BedrockHoldZoom.addon64` out of the add-on folder to remove zoom.
 
 <details>
 <summary>Build from source</summary>
