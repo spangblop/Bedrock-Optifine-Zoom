@@ -5,7 +5,7 @@ This is NOT AN ADDON/BEHAVIOR PACK
 
 Hold **C** to zoom in and let go to zoom back out.
 
-Tested on **Minecraft for Windows 26.65**. Other builds will work if they use the same game code for zoom.
+Tested on **Minecraft Bedrock 26.65**. Other builds will work if they use the same game code for zoom.
 
 ## Install (Requires reshade)
 
