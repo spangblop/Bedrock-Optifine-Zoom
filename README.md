@@ -1,4 +1,5 @@
 # Bedrock OptiFine Zoom
+This is NOT AN ADDON/BEHAVIOR PACK
 
 ![Hold C to zoom in, then release to zoom out](docs/zoom-demo.gif)
 
