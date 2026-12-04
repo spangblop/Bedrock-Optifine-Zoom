@@ -10,7 +10,7 @@ Tested on **Minecraft for Windows 26.65**. Other builds will work if they use th
 ## Install (Requires reshade, add-on doesn't mean resource/behavior pack)
 
 1. [Download **BedrockHoldZoom.addon64**](https://github.com/spangblop/bedrock-hold-zoom/raw/refs/heads/main/dist/BedrockHoldZoom.addon64).
-2. In Minecraft, open ReShade (with "home" key by default). Click **Add-ons** and open the folder shown next to **Add-on search path** in File Explorer. If it says '.\\', use **Settings → Open base folder in explorer**.
+2. In Minecraft, open ReShade (with "home" key by default). Click **Add-ons** and open the folder shown next to **Add-on search path** in File Explorer And drop the Downloaded file into it. (If file path is empty '.\\', use **Settings → Open base folder in explorer** and put file there)
 3. Close Minecraft, drop the downloaded file into that folder, and reopen the game. Jump into a world and hold **C**.
 
 ## Need ReShade?
