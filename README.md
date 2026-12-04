@@ -4,7 +4,7 @@
 
 Hold **C** to zoom in. Let go to zoom back out.
 
-Works with **Minecraft for Windows 1.26.65.1**.
+Tested on **Minecraft for Windows 1.26.65.1**. Other builds can work if they use the same game code for zoom.
 
 ## Install (Requires reshade, add-on doesn't mean resource/behavior pack)
 

@@ -3,14 +3,13 @@
 #include <Windows.h>
 #include <reshade.hpp>
 
-#include "approved_bedrock_image.h"
-
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cwchar>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -48,10 +47,73 @@ bool observe(uintptr_t address, T &value) {
 constexpr uintptr_t kCoreOptionsVtableRva = 0x0f4522b0;
 constexpr uintptr_t kSetFloatOptionRva = 0x0bf50fd0;
 constexpr uintptr_t kFovNameRva = 0x0f29618d;
+constexpr uintptr_t kFloatOptionTableRva = 0x0f292a70;
+constexpr uintptr_t kWindowStateGlobalRva = 0x128c1f90;
 constexpr uint32_t kFovOptionId = 0x2f;
 constexpr float kZoomFov = 30.0f;
 constexpr auto kZoomDuration = std::chrono::milliseconds(150);
 const std::string fovName = "FIELD_OF_VIEW";
+
+bool gameCodeAddress(uintptr_t image, uintptr_t address) {
+    MEMORY_BASIC_INFORMATION code{};
+    return VirtualQuery(reinterpret_cast<void *>(address), &code, sizeof(code)) &&
+        code.AllocationBase == reinterpret_cast<void *>(image) && code.Protect == PAGE_EXECUTE_READ;
+}
+
+template<size_t N>
+bool matchesGameCode(uintptr_t image, uintptr_t rva, const std::array<uint8_t, N> &expected) {
+    std::array<uint8_t, N> actual{};
+    return gameCodeAddress(image, image + rva) && observe(image + rva, actual) && actual == expected;
+}
+
+bool matchesNativeZoomLayout(uintptr_t image) {
+    // Validate the code and data used by zoom without checking the game version or file hash.
+    // These RVAs still require the same native layout. Do not guess new addresses when they change.
+    constexpr auto setterEntry = std::to_array<uint8_t>({
+        0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x50,
+        0x0f, 0x29, 0x74, 0x24, 0x40, 0x0f, 0x28, 0xf2, 0x48, 0x89, 0xce
+    });
+    constexpr auto optionLookupCall = std::to_array<uint8_t>({
+        0x48, 0x8b, 0x8e, 0x80, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x01,
+        0x48, 0x8b, 0x80, 0xe8, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x54, 0x24, 0x28, 0x41, 0x89, 0xf8
+    });
+    constexpr auto storeFov = std::to_array<uint8_t>({0xf3, 0x0f, 0x11, 0x56, 0x18});
+    constexpr auto coreVtableReference = std::to_array<uint8_t>({
+        0x48, 0x8d, 0x05, 0xe2, 0x15, 0x50, 0x03, 0x48, 0x89, 0x01
+    });
+    constexpr auto windowGlobalReference = std::to_array<uint8_t>({0x4c, 0x8b, 0x3d, 0xb3, 0x43, 0x84, 0x12});
+    constexpr auto mouseGrab = std::to_array<uint8_t>({0xc6, 0x86, 0x98, 0x03, 0x00, 0x00, 0x01});
+    constexpr auto mouseRelease = std::to_array<uint8_t>({0xc6, 0x86, 0x98, 0x03, 0x00, 0x00, 0x00});
+
+    struct OptionNameEntry {
+        uintptr_t name;
+        size_t length;
+    } entry{};
+    static_assert(sizeof(OptionNameEntry) == 16);
+    std::array<char, 14> name{};
+    uintptr_t coreVtableEntry = 0;
+
+    return matchesGameCode(image, kSetFloatOptionRva, setterEntry) &&
+        matchesGameCode(image, kSetFloatOptionRva + 0x89, optionLookupCall) &&
+        matchesGameCode(image, kSetFloatOptionRva + 0x100, storeFov) &&
+        matchesGameCode(image, 0x0bf50cc7, coreVtableReference) &&
+        matchesGameCode(image, 0x0007dbd6, windowGlobalReference) &&
+        matchesGameCode(image, 0x00092438, mouseGrab) && matchesGameCode(image, 0x000924a9, mouseRelease) &&
+        observe(image + kCoreOptionsVtableRva, coreVtableEntry) && gameCodeAddress(image, coreVtableEntry) &&
+        observe(image + kFloatOptionTableRva + kFovOptionId * sizeof(entry), entry) &&
+        entry.name == image + kFovNameRva && entry.length == fovName.size() && observe(entry.name, name) &&
+        name.back() == '\0' && std::equal(fovName.begin(), fovName.end(), name.begin());
+}
+
+bool compatibleGame() {
+    wchar_t path[32768];
+    const DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    if (!length || length == std::size(path))
+        return false;
+    const auto separator = std::wcsrchr(path, L'\\');
+    return separator && _wcsicmp(separator + 1, L"Minecraft.Windows.exe") == 0 &&
+        matchesNativeZoomLayout(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+}
 
 struct LiveFov {
     uintptr_t core;
@@ -126,10 +188,8 @@ uintptr_t findCoreOptions(uintptr_t image) {
 std::optional<LiveFov> readLiveFov(uintptr_t image, uintptr_t core) {
     const auto service = optionService(image, core);
     uintptr_t vtable = 0, lookupAddress = 0;
-    MEMORY_BASIC_INFORMATION code{};
     if (!observe(service, vtable) || !vtable || !observe(vtable + 0xe8, lookupAddress) ||
-        !VirtualQuery(reinterpret_cast<void *>(lookupAddress), &code, sizeof(code)) ||
-        code.AllocationBase != reinterpret_cast<void *>(image) || code.Protect != PAGE_EXECUTE_READ)
+        !gameCodeAddress(image, lookupAddress))
         return std::nullopt;
 
     // This is the return buffer filled by the lookup that the native float setter uses.
@@ -199,7 +259,7 @@ bool activeGameplay(HWND hwnd) {
         return false;
     uintptr_t globalState = 0, windowState = 0, mouse = 0;
     const auto image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    if (!observe(image + 0x128c1f90, globalState) || !globalState ||
+    if (!observe(image + kWindowStateGlobalRva, globalState) || !globalState ||
         !observe(globalState + 8, windowState) || !windowState ||
         !observe(windowState + 0x78, mouse) || !mouse)
         return false;
@@ -224,9 +284,6 @@ void beginZoom(HWND hwnd) {
         return;
 
     const auto image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    std::array<char, 13> name{};
-    if (!observe(image + kFovNameRva, name) || !std::equal(name.begin(), name.end(), fovName.begin()))
-        return;
     if (!optionService(image, coreOptions))
         coreOptions = findCoreOptions(image);
     const auto fov = readLiveFov(image, coreOptions);
@@ -376,9 +433,9 @@ void onInitRuntime(effect_runtime *runtime) {
     if (!thread || process != GetCurrentProcessId())
         return;
     std::call_once(checkImage, [] {
-        supported = approvedBedrockImage();
+        supported = compatibleGame();
         if (!supported)
-            log("HOLD_ZOOM_UNSUPPORTED: Minecraft executable does not match the verified 1.26.65.1 build.");
+            log("HOLD_ZOOM_UNSUPPORTED: The native zoom layout was not recognized.");
     });
     if (!supported)
         return;
