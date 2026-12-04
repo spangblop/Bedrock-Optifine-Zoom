@@ -2,7 +2,7 @@
 
 Hold **C** to zoom in. Let go to zoom back out.
 
-Works with **Minecraft for Windows 1.26.65.1**. If you already use the F6/F7 debug add-on, you already have zoom.
+Works with **Minecraft for Windows 1.26.65.1**.
 
 ## Install
 
