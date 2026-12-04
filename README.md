@@ -6,15 +6,15 @@ Hold **C** while playing to zoom in smoothly. Let go to return to your usual vie
 
 ## Install
 
+If you already use the Minecraft debug add-on that gives you **F6** terrain wireframe and **F7** entity wireframe, try **C** first. That setup already includes zoom.
+
 1. [**Download the zoom add-on**](https://github.com/spangblop/bedrock-hold-zoom/raw/refs/heads/main/dist/BedrockHoldZoom.addon64). The file is called `BedrockHoldZoom.addon64`. If GitHub asks you to sign in, use the account that was invited to this private repository.
-2. If ReShade already opens in Minecraft, keep using it. If you're new to ReShade, follow [Set up ReShade](#set-up-reshade) below, then come back here.
+2. If you already have ReShade with full add-on support in Minecraft, go to step 3. Otherwise, follow [Set up ReShade](#set-up-reshade) below, then come back here.
 3. Open Minecraft and press **Home** to open ReShade. If you changed that key, use your usual ReShade key. Click **Add-ons** and look for **Add-on search path** at the top.
    - If it shows a full folder path, paste that path into the address bar in File Explorer and press **Enter**.
    - If it shows `.\` or is empty, click **Settings → Open base folder in explorer**. If it shows a short path such as `.\Addons`, open that folder inside the base folder.
 4. Keep the folder window open and close Minecraft. Copy `BedrockHoldZoom.addon64` from **Downloads** into that folder.
 5. Open Minecraft again, enter a world, and hold **C**. Your view should zoom in, then return to normal when you let go.
-
-If you already use the Minecraft debug add-on that gives you **F6** terrain wireframe and **F7** entity wireframe, try **C** first. That setup already includes zoom.
 
 ## Set up ReShade
 
