@@ -5,7 +5,7 @@ This is NOT AN ADDON/BEHAVIOR PACK
 
 ![Hold C to zoom in, then release to zoom out](docs/zoom-demo.gif)
 
-Hold **C** to zoom in and let go to zoom back out.
+Hold **C** to zoom in. (Changeable)
 
 Tested on **Minecraft Bedrock 26.65**. Other builds will work if they use the same game code for zoom.
 
