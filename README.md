@@ -4,7 +4,7 @@ Hold **C** to zoom in. Let go to zoom back out.
 
 Works with **Minecraft for Windows 1.26.65.1**.
 
-## Install
+## Install (Requires reshade, add-on doesn't mean resource/behavior pack)
 
 1. [Download **BedrockHoldZoom.addon64**](https://github.com/spangblop/bedrock-hold-zoom/raw/refs/heads/main/dist/BedrockHoldZoom.addon64).
 2. In Minecraft, press **Home** to open ReShade. Click **Add-ons** and open the folder shown next to **Add-on search path** in File Explorer. If it says `.\`, use **Settings → Open base folder in explorer**.
