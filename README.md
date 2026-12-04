@@ -1,5 +1,7 @@
 # Bedrock OptiFine Zoom
 
+![Hold C to zoom in, then release to zoom out](docs/zoom-demo.gif)
+
 Hold **C** to zoom in. Let go to zoom back out.
 
 Works with **Minecraft for Windows 1.26.65.1**.
