@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
+#include <imgui.h>
 #include <reshade.hpp>
 
 #include <algorithm>
@@ -18,7 +19,7 @@
 #include <vector>
 
 extern "C" __declspec(dllexport) const char *NAME = "Bedrock Hold Zoom";
-extern "C" __declspec(dllexport) const char *DESCRIPTION = "Hold C to zoom the native Bedrock camera.";
+extern "C" __declspec(dllexport) const char *DESCRIPTION = "Hold a configurable key to zoom the Bedrock camera.";
 
 namespace {
 using namespace reshade::api;
@@ -50,9 +51,86 @@ constexpr uintptr_t kFovNameRva = 0x0f29618d;
 constexpr uintptr_t kFloatOptionTableRva = 0x0f292a70;
 constexpr uintptr_t kWindowStateGlobalRva = 0x128c1f90;
 constexpr uint32_t kFovOptionId = 0x2f;
-constexpr float kZoomFov = 30.0f;
+constexpr char kSettingsSection[] = "BedrockHoldZoom";
+constexpr uint32_t kDefaultZoomKey = 'C';
+constexpr float kDefaultZoomFov = 30.0f;
 constexpr auto kZoomDuration = std::chrono::milliseconds(150);
 const std::string fovName = "FIELD_OF_VIEW";
+
+struct FovRange {
+    float minimum;
+    float maximum;
+};
+
+std::atomic<FovRange> nativeFovRange{FovRange{}};
+std::atomic<float> zoomFov{kDefaultZoomFov};
+std::atomic<uint32_t> zoomKey{kDefaultZoomKey};
+std::atomic<bool> captureZoomKey{false};
+
+bool bindableKey(uint32_t key) {
+    return key >= VK_BACK && key < 0xff && key != VK_ESCAPE &&
+        !(key >= VK_SHIFT && key <= VK_MENU) && !(key >= VK_LSHIFT && key <= VK_RMENU) &&
+        key != VK_LWIN && key != VK_RWIN && MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX) != 0;
+}
+
+std::string keyName(uint32_t key) {
+    const auto scan = MapVirtualKeyW(key, MAPVK_VK_TO_VSC_EX);
+    const auto keyInfo = static_cast<LONG>(((scan & 0xff) << 16) | ((scan & 0xff00) ? (1u << 24) : 0));
+    wchar_t name[64]{};
+    char utf8[256]{};
+    if (GetKeyNameTextW(keyInfo, name, static_cast<int>(std::size(name))) &&
+        WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, static_cast<int>(std::size(utf8)), nullptr, nullptr))
+        return utf8;
+    return "Key " + std::to_string(key);
+}
+
+void loadZoomSettings(effect_runtime *runtime) {
+    uint32_t key = kDefaultZoomKey;
+    float fov = kDefaultZoomFov;
+    if (reshade::get_config_value(runtime, kSettingsSection, "ZoomKey", key) && bindableKey(key))
+        zoomKey.store(key, std::memory_order_relaxed);
+    if (reshade::get_config_value(runtime, kSettingsSection, "ZoomFov", fov) && fov > 0.0f && fov < 180.0f)
+        zoomFov.store(fov, std::memory_order_relaxed);
+}
+
+void drawZoomSettings(effect_runtime *runtime) {
+    if (!inputWindow.load(std::memory_order_acquire)) {
+        ImGui::TextDisabled("Zoom is unavailable in this session.");
+        return;
+    }
+
+    if (captureZoomKey.load(std::memory_order_relaxed)) {
+        const auto key = runtime->last_key_pressed();
+        if (key && runtime->is_key_pressed(key)) {
+            if (key == VK_ESCAPE) {
+                captureZoomKey.store(false, std::memory_order_relaxed);
+            } else if (bindableKey(key)) {
+                zoomKey.store(key, std::memory_order_relaxed);
+                reshade::set_config_value(runtime, kSettingsSection, "ZoomKey", key);
+                captureZoomKey.store(false, std::memory_order_relaxed);
+            }
+        }
+    }
+
+    const auto range = nativeFovRange.load(std::memory_order_relaxed);
+    if (range.minimum < range.maximum) {
+        float target = std::clamp(zoomFov.load(std::memory_order_relaxed), range.minimum, range.maximum);
+        if (ImGui::SliderFloat("Zoom FOV", &target, range.minimum, range.maximum, "%.1f deg",
+                               ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat)) {
+            zoomFov.store(target, std::memory_order_relaxed);
+            reshade::set_config_value(runtime, kSettingsSection, "ZoomFov", target);
+        }
+    } else {
+        ImGui::TextDisabled("Enter a world and try the zoom key to load its FOV range.");
+    }
+
+    const auto label = captureZoomKey.load(std::memory_order_relaxed)
+        ? std::string("Press a key (Esc to cancel)") : keyName(zoomKey.load(std::memory_order_relaxed));
+    if (ImGui::Button((label + "###HoldZoomKey").c_str()))
+        captureZoomKey.store(!captureZoomKey.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Hold-to-zoom key");
+}
 
 bool gameCodeAddress(uintptr_t image, uintptr_t address) {
     MEMORY_BASIC_INFORMATION code{};
@@ -67,8 +145,6 @@ bool matchesGameCode(uintptr_t image, uintptr_t rva, const std::array<uint8_t, N
 }
 
 bool matchesNativeZoomLayout(uintptr_t image) {
-    // Validate the code and data used by zoom without checking the game version or file hash.
-    // These RVAs still require the same native layout. Do not guess new addresses when they change.
     constexpr auto setterEntry = std::to_array<uint8_t>({
         0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x50,
         0x0f, 0x29, 0x74, 0x24, 0x40, 0x0f, 0x28, 0xf2, 0x48, 0x89, 0xce
@@ -118,6 +194,7 @@ bool compatibleGame() {
 struct LiveFov {
     uintptr_t core;
     uintptr_t option;
+    FovRange range;
     float degrees;
     float tolerance;
 };
@@ -130,13 +207,12 @@ struct ZoomTransition {
     unsigned int steps = 0;
 };
 
-enum class ZoomMessage : LPARAM { cancel, runtimeExit, advance };
+enum class ZoomMessage : LPARAM { cancel, runtimeExit, advance, queryRange };
 
-// The native option and the saved value are only used from the game window thread.
 uintptr_t coreOptions = 0;
 std::optional<LiveFov> previousFov;
 std::optional<ZoomTransition> zoomTransition;
-bool zoomHeld = false;
+uint32_t heldZoomKey = 0;
 uintptr_t nextZoomGeneration = 0;
 std::atomic<uintptr_t> zoomGeneration{0};
 std::atomic<bool> zoomAnimating{false};
@@ -192,7 +268,6 @@ std::optional<LiveFov> readLiveFov(uintptr_t image, uintptr_t core) {
         !gameCodeAddress(image, lookupAddress))
         return std::nullopt;
 
-    // This is the return buffer filled by the lookup that the native float setter uses.
     struct OptionLookupResult {
         uintptr_t option;
         uint8_t found;
@@ -205,9 +280,21 @@ std::optional<LiveFov> readLiveFov(uintptr_t image, uintptr_t core) {
     if (result.found != 1 || !result.option || !observe(result.option + 0x10, minimum) ||
         !observe(result.option + 0x14, maximum) || !observe(result.option + 0x18, current) ||
         !observe(result.option + 0x20, tolerance) || !std::isfinite(tolerance) || tolerance < 0 ||
-        !(minimum <= kZoomFov && maximum >= kZoomFov && current >= minimum && current <= maximum))
+        !(minimum > 0.0f && maximum < 180.0f && minimum < maximum && current >= minimum && current <= maximum))
         return std::nullopt;
-    return LiveFov{core, result.option, current, tolerance};
+    return LiveFov{core, result.option, {minimum, maximum}, current, tolerance};
+}
+
+std::optional<LiveFov> readCurrentFov(uintptr_t image) {
+    if (!optionService(image, coreOptions))
+        coreOptions = findCoreOptions(image);
+    const auto fov = readLiveFov(image, coreOptions);
+    if (fov) {
+        const auto oldRange = nativeFovRange.exchange(fov->range, std::memory_order_relaxed);
+        if (oldRange.minimum != fov->range.minimum || oldRange.maximum != fov->range.maximum)
+            log("HOLD_ZOOM_FOV_RANGE minimum=", fov->range.minimum, " maximum=", fov->range.maximum);
+    }
+    return fov;
 }
 
 bool applyFov(uintptr_t image, const LiveFov &fov, float degrees, float &applied) {
@@ -220,7 +307,7 @@ void endZoom(const char *reason) {
     if (zoomGeneration.exchange(0, std::memory_order_acq_rel) == 0)
         return;
     zoomAnimating.store(false, std::memory_order_release);
-    zoomHeld = false;
+    heldZoomKey = 0;
     const auto transition = std::exchange(zoomTransition, std::nullopt);
     const auto previous = std::exchange(previousFov, std::nullopt);
     const auto image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -279,33 +366,30 @@ void animateFov(float from, float target) {
     log("FOV_ZOOM_TRANSITION from=", from, " target=", target, " duration_ms=", kZoomDuration.count());
 }
 
-void beginZoom(HWND hwnd) {
-    if (zoomHeld || !zoomMessageId.load(std::memory_order_acquire) || !zoomEligible(hwnd))
+void beginZoom(HWND hwnd, uint32_t key) {
+    if (heldZoomKey || !zoomMessageId.load(std::memory_order_acquire) || !zoomEligible(hwnd))
         return;
 
     const auto image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    if (!optionService(image, coreOptions))
-        coreOptions = findCoreOptions(image);
-    const auto fov = readLiveFov(image, coreOptions);
+    const auto fov = readCurrentFov(image);
     if (!fov || (previousFov && fov->option != previousFov->option)) {
         log("FOV_ZOOM_UNAVAILABLE reason=live_option_lookup");
         endZoom("option_changed");
         return;
     }
+    const auto target = std::clamp(zoomFov.load(std::memory_order_relaxed), fov->range.minimum, fov->range.maximum);
     if (!previousFov) {
-        if (fov->degrees == kZoomFov)
+        if (fov->degrees == target)
             return;
         previousFov = fov;
         zoomGeneration.store(++nextZoomGeneration, std::memory_order_release);
     }
-    zoomHeld = true;
-    animateFov(fov->degrees, kZoomFov);
+    heldZoomKey = key;
+    animateFov(fov->degrees, target);
 }
 
 void releaseZoom(HWND hwnd) {
-    if (!zoomHeld)
-        return;
-    zoomHeld = false;
+    heldZoomKey = 0;
     float current = 0;
     if (!zoomEligible(hwnd) || !observe(previousFov->option + 0x18, current) ||
         current == previousFov->degrees) {
@@ -327,7 +411,7 @@ void advanceZoom(HWND hwnd, uintptr_t generation) {
 
     const auto elapsed = ZoomClock::now() - zoomTransition->start;
     const bool finished = elapsed >= kZoomDuration;
-    if (finished && !zoomHeld) {
+    if (finished && !heldZoomKey) {
         endZoom("release");
         return;
     }
@@ -341,7 +425,6 @@ void advanceZoom(HWND hwnd, uintptr_t generation) {
     const float t = finished ? 1.0f : std::chrono::duration<float>(elapsed) / kZoomDuration;
     const float ease = t * t * (3.0f - 2.0f * t);
     const float target = std::lerp(zoomTransition->from, zoomTransition->target, ease);
-    // The setter ignores small differences. Reserve a large enough final step to hit the exact endpoint.
     if (!finished && std::abs(zoomTransition->target - target) <= current->tolerance)
         return;
     float applied = current->degrees;
@@ -362,12 +445,22 @@ void advanceZoom(HWND hwnd, uintptr_t generation) {
         endZoom("apply_failed");
 }
 
+void requestFovRange(HWND hwnd) {
+    const auto range = nativeFovRange.load(std::memory_order_relaxed);
+    if (range.minimum == range.maximum)
+        PostMessageW(hwnd, zoomMessageId.load(std::memory_order_acquire), 0, static_cast<LPARAM>(ZoomMessage::queryRange));
+}
+
 bool onZoomOverlay(effect_runtime *runtime, bool open, input_source) {
     const auto hwnd = static_cast<HWND>(runtime->get_hwnd());
     if (hwnd && hwnd == inputWindow.load(std::memory_order_acquire)) {
         zoomOverlayOpen.store(open, std::memory_order_release);
-        if (open)
+        if (open) {
             requestZoomCancellation(hwnd);
+            requestFovRange(hwnd);
+        } else {
+            captureZoomKey.store(false, std::memory_order_relaxed);
+        }
     }
     return false;
 }
@@ -383,12 +476,15 @@ LRESULT CALLBACK observeKeyMessage(int code, WPARAM removed, LPARAM data) {
                     advanceZoom(hwnd, message.wParam);
                 else if (action == ZoomMessage::cancel && message.wParam == zoomGeneration.load(std::memory_order_acquire))
                     endZoom("gameplay");
-            } else if (message.wParam == 'C') {
-                if (message.message == WM_KEYUP || message.message == WM_SYSKEYUP)
-                    releaseZoom(hwnd);
-                else if (message.message == WM_KEYDOWN &&
-                         (static_cast<uintptr_t>(message.lParam) & (1u << 30)) == 0)
-                    beginZoom(hwnd);
+                else if (action == ZoomMessage::queryRange)
+                    readCurrentFov(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+            } else if ((message.message == WM_KEYUP || message.message == WM_SYSKEYUP) &&
+                       heldZoomKey && message.wParam == heldZoomKey) {
+                releaseZoom(hwnd);
+            } else if ((message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) &&
+                       message.wParam == zoomKey.load(std::memory_order_relaxed) &&
+                       (static_cast<uintptr_t>(message.lParam) & (1u << 30)) == 0) {
+                beginZoom(hwnd, static_cast<uint32_t>(message.wParam));
             }
         }
     }
@@ -432,9 +528,11 @@ void onInitRuntime(effect_runtime *runtime) {
     const DWORD thread = GetWindowThreadProcessId(hwnd, &process);
     if (!thread || process != GetCurrentProcessId())
         return;
-    std::call_once(checkImage, [] {
+    std::call_once(checkImage, [runtime] {
         supported = compatibleGame();
-        if (!supported)
+        if (supported)
+            loadZoomSettings(runtime);
+        else
             log("HOLD_ZOOM_UNSUPPORTED: The native zoom layout was not recognized.");
     });
     if (!supported)
@@ -459,6 +557,7 @@ void onInitRuntime(effect_runtime *runtime) {
     inputWindow.store(hwnd, std::memory_order_release);
     if (zoomGeneration.load(std::memory_order_acquire))
         requestZoomCancellation(hwnd);
+    requestFovRange(hwnd);
     log("HOLD_ZOOM_READY");
 }
 
@@ -479,6 +578,7 @@ void onDestroyRuntime(effect_runtime *runtime) {
     queuedZoomTick.store(0, std::memory_order_release);
     queuedZoomCancellation.store(0, std::memory_order_release);
     zoomOverlayOpen.store(false, std::memory_order_release);
+    captureZoomKey.store(false, std::memory_order_relaxed);
     clearHooks();
 }
 
@@ -493,7 +593,7 @@ void onPresent(effect_runtime *runtime) {
         requestZoomCancellation(hwnd);
 }
 
-} // namespace
+}
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
@@ -503,7 +603,9 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
         reshade::register_event<reshade::addon_event::destroy_effect_runtime>(onDestroyRuntime);
         reshade::register_event<reshade::addon_event::reshade_present>(onPresent);
         reshade::register_event<reshade::addon_event::reshade_open_overlay>(onZoomOverlay);
+        reshade::register_overlay(nullptr, drawZoomSettings);
     } else if (reason == DLL_PROCESS_DETACH) {
+        reshade::unregister_overlay(nullptr, drawZoomSettings);
         reshade::unregister_addon(module);
     }
     return TRUE;
