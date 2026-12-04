@@ -54,7 +54,8 @@ constexpr uint32_t kFovOptionId = 0x2f;
 constexpr char kSettingsSection[] = "BedrockHoldZoom";
 constexpr uint32_t kDefaultZoomKey = 'C';
 constexpr float kDefaultZoomFov = 30.0f;
-constexpr auto kZoomDuration = std::chrono::milliseconds(150);
+constexpr int kDefaultZoomDurationMs = 150;
+constexpr int kMaxZoomDurationMs = 2000;
 const std::string fovName = "FIELD_OF_VIEW";
 
 struct FovRange {
@@ -64,6 +65,7 @@ struct FovRange {
 
 std::atomic<FovRange> nativeFovRange{FovRange{}};
 std::atomic<float> zoomFov{kDefaultZoomFov};
+std::atomic<int> zoomDurationMs{kDefaultZoomDurationMs};
 std::atomic<uint32_t> zoomKey{kDefaultZoomKey};
 std::atomic<bool> captureZoomKey{false};
 
@@ -87,10 +89,13 @@ std::string keyName(uint32_t key) {
 void loadZoomSettings(effect_runtime *runtime) {
     uint32_t key = kDefaultZoomKey;
     float fov = kDefaultZoomFov;
+    int duration = kDefaultZoomDurationMs;
     if (reshade::get_config_value(runtime, kSettingsSection, "ZoomKey", key) && bindableKey(key))
         zoomKey.store(key, std::memory_order_relaxed);
     if (reshade::get_config_value(runtime, kSettingsSection, "ZoomFov", fov) && fov > 0.0f && fov < 180.0f)
         zoomFov.store(fov, std::memory_order_relaxed);
+    if (reshade::get_config_value(runtime, kSettingsSection, "ZoomDurationMs", duration))
+        zoomDurationMs.store(std::clamp(duration, 0, kMaxZoomDurationMs), std::memory_order_relaxed);
 }
 
 void drawZoomSettings(effect_runtime *runtime) {
@@ -123,6 +128,13 @@ void drawZoomSettings(effect_runtime *runtime) {
     } else {
         ImGui::TextDisabled("Enter a world and try the zoom key to load its FOV range.");
     }
+
+    int duration = zoomDurationMs.load(std::memory_order_relaxed);
+    if (ImGui::SliderInt("Zoom duration", &duration, 0, kMaxZoomDurationMs, "%d ms", ImGuiSliderFlags_AlwaysClamp)) {
+        zoomDurationMs.store(duration, std::memory_order_relaxed);
+        reshade::set_config_value(runtime, kSettingsSection, "ZoomDurationMs", duration);
+    }
+    ImGui::SetItemTooltip("0 ms snaps instantly. Ctrl+click to enter an exact duration.");
 
     const auto label = captureZoomKey.load(std::memory_order_relaxed)
         ? std::string("Press a key (Esc to cancel)") : keyName(zoomKey.load(std::memory_order_relaxed));
@@ -204,6 +216,7 @@ struct ZoomTransition {
     float from;
     float target;
     ZoomClock::time_point start;
+    std::chrono::milliseconds duration;
     unsigned int steps = 0;
 };
 
@@ -360,10 +373,15 @@ bool zoomEligible(HWND hwnd) {
     return !zoomOverlayOpen.load(std::memory_order_acquire) && activeGameplay(hwnd);
 }
 
-void animateFov(float from, float target) {
-    zoomTransition = ZoomTransition{from, target, ZoomClock::now()};
-    zoomAnimating.store(true, std::memory_order_release);
-    log("FOV_ZOOM_TRANSITION from=", from, " target=", target, " duration_ms=", kZoomDuration.count());
+void advanceZoom(HWND hwnd, uintptr_t generation);
+
+void animateFov(HWND hwnd, float from, float target) {
+    const auto duration = std::chrono::milliseconds(zoomDurationMs.load(std::memory_order_relaxed));
+    zoomTransition = ZoomTransition{from, target, ZoomClock::now(), duration};
+    zoomAnimating.store(duration.count() != 0, std::memory_order_release);
+    log("FOV_ZOOM_TRANSITION from=", from, " target=", target, " duration_ms=", duration.count());
+    if (duration.count() == 0)
+        advanceZoom(hwnd, zoomGeneration.load(std::memory_order_acquire));
 }
 
 void beginZoom(HWND hwnd, uint32_t key) {
@@ -385,7 +403,7 @@ void beginZoom(HWND hwnd, uint32_t key) {
         zoomGeneration.store(++nextZoomGeneration, std::memory_order_release);
     }
     heldZoomKey = key;
-    animateFov(fov->degrees, target);
+    animateFov(hwnd, fov->degrees, target);
 }
 
 void releaseZoom(HWND hwnd) {
@@ -396,13 +414,11 @@ void releaseZoom(HWND hwnd) {
         endZoom("release");
         return;
     }
-    animateFov(current, previousFov->degrees);
+    animateFov(hwnd, current, previousFov->degrees);
 }
 
 void advanceZoom(HWND hwnd, uintptr_t generation) {
-    auto pending = generation;
-    if (!queuedZoomTick.compare_exchange_strong(pending, 0, std::memory_order_acq_rel) ||
-        !zoomTransition || generation != zoomGeneration.load(std::memory_order_acquire))
+    if (!zoomTransition || !generation || generation != zoomGeneration.load(std::memory_order_acquire))
         return;
     if (!zoomEligible(hwnd)) {
         endZoom("gameplay");
@@ -410,7 +426,8 @@ void advanceZoom(HWND hwnd, uintptr_t generation) {
     }
 
     const auto elapsed = ZoomClock::now() - zoomTransition->start;
-    const bool finished = elapsed >= kZoomDuration;
+    const auto duration = zoomTransition->duration;
+    const bool finished = elapsed >= duration;
     if (finished && !heldZoomKey) {
         endZoom("release");
         return;
@@ -422,7 +439,7 @@ void advanceZoom(HWND hwnd, uintptr_t generation) {
         endZoom("option_changed");
         return;
     }
-    const float t = finished ? 1.0f : std::chrono::duration<float>(elapsed) / kZoomDuration;
+    const float t = finished ? 1.0f : std::chrono::duration<float>(elapsed) / duration;
     const float ease = t * t * (3.0f - 2.0f * t);
     const float target = std::lerp(zoomTransition->from, zoomTransition->target, ease);
     if (!finished && std::abs(zoomTransition->target - target) <= current->tolerance)
@@ -472,9 +489,11 @@ LRESULT CALLBACK observeKeyMessage(int code, WPARAM removed, LPARAM data) {
         if (hwnd && message.hwnd == hwnd) {
             if (message.message == zoomMessageId.load(std::memory_order_acquire)) {
                 const auto action = static_cast<ZoomMessage>(message.lParam);
-                if (action == ZoomMessage::advance)
-                    advanceZoom(hwnd, message.wParam);
-                else if (action == ZoomMessage::cancel && message.wParam == zoomGeneration.load(std::memory_order_acquire))
+                if (action == ZoomMessage::advance) {
+                    auto pending = static_cast<uintptr_t>(message.wParam);
+                    if (queuedZoomTick.compare_exchange_strong(pending, 0, std::memory_order_acq_rel))
+                        advanceZoom(hwnd, message.wParam);
+                } else if (action == ZoomMessage::cancel && message.wParam == zoomGeneration.load(std::memory_order_acquire))
                     endZoom("gameplay");
                 else if (action == ZoomMessage::queryRange)
                     readCurrentFov(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));

@@ -17,6 +17,8 @@ Tested on **Minecraft for Windows 26.65**. Other builds will work if they use th
 
 Open **ReShade → Add-ons → Bedrock Hold Zoom**. Use the **Zoom FOV** slider or click the key button and press the key you want.
 
+**Zoom duration** controls both directions. Set it to **0 ms** for an instant snap, keep **150 ms** for the original feel, or go higher for a slower zoom. Ctrl+click the slider to type a number.
+
 ## Need ReShade?
 
 Grab [**ReShade 6.8.0 with full add-on support**](https://reshade.me/#download). Needs to be with full add-on support, normal reshade won't work. Run it with Minecraft closed, pick **Minecraft for Windows**, and choose **DirectX 10/11/12**. If Minecraft doesn't show up, use **Browse** to pick `Minecraft.Windows.exe` from the game's **Content** folder.
