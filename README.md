@@ -1,4 +1,4 @@
-# Bedrock Hold Zoom
+# Bedrock OptiFine Zoom
 
 Hold **C** to zoom in. Let go to zoom back out.
 
